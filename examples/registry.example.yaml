@@ -1,0 +1,62 @@
+# Example sanitized registry for agent-fleet.
+# Copy to ~/.config/agent-fleet/registry.yaml (or point AGENT_FLEET_CONFIG here) and fill in your own SSH aliases.
+
+max_recursion_depth: 2
+
+targets:
+  local.codex:
+    harness: codex
+    transport: local
+    binary: codex
+    account_label: "personal-chatgpt"
+    default_cwd: "~"
+    notes: "Local Codex CLI; inherits ~/.codex/config.toml."
+
+  local.dsh:
+    harness: dsh
+    transport: local
+    binary: "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+    account_label: "deepseek-account"
+    default_cwd: "~"
+    notes: "Local DeepSeek Harness CLI (--profile headless)."
+
+  local.agy:
+    harness: agy
+    transport: local
+    binary: agy
+    account_label: "local-workspace"
+    default_cwd: "~"
+    notes: "Local Antigravity CLI; appears directly in desktop conversation sidebar."
+
+  gpu1.sbc.claude:
+    harness: claude
+    transport: ssh+sbc
+    ssh_host: gpu1
+    binary: claude
+    account_label: "claude-team"
+    required_egress: "203.0.113.10"
+    sandbox_user: dev
+    sandbox_home_host: "/home/dev/sandbox-home"
+    default_cwd: "~"
+    notes: "Claude Code inside controlled sbc container with fail-closed egress check."
+
+  gpu1.sbc.codex:
+    harness: codex
+    transport: ssh+sbc
+    ssh_host: gpu1
+    binary: codex
+    account_label: "personal-chatgpt"
+    required_egress: "203.0.113.10"
+    sandbox_user: dev
+    sandbox_home_host: "/home/dev/sandbox-home"
+    default_cwd: "~"
+    notes: "Codex CLI inside controlled sbc container."
+
+  gpu2.host.codex:
+    harness: codex
+    transport: ssh
+    ssh_host: gpu2
+    binary: codex
+    account_label: "personal-chatgpt"
+    default_cwd: "~"
+    notes: "Direct SSH Codex CLI on shared campus/cluster host."

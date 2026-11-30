@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-fleet"
+version = "0.1.0"
+description = "Unified cross-harness MCP server and CLI for orchestrating local and remote AI coding agents."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "mcp>=1.2.0",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+agent-fleet = "agent_fleet.cli:main"
+agent-fleet-mcp = "agent_fleet.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

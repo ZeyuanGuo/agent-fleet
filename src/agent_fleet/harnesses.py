@@ -1,0 +1,246 @@
+"""Harness-specific command builders and stream-json output parsers."""
+from __future__ import annotations
+
+import json
+import shlex
+from pathlib import Path
+from typing import Any, Optional
+
+from .models import TargetSpec
+
+
+def wrap_agent_prompt(prompt: str, caller: str, run_id: str, raw_prompt: bool = False) -> str:
+    """Add a 2-line machine delegation header unless raw_prompt=True."""
+    if raw_prompt:
+        return prompt
+    header = (
+        f"[Agent Delegation | caller={caller} | run_id={run_id}]\n"
+        "请直接聚焦任务并给出明确结论与修改/产出文件路径，省去寒暄。\n\n"
+    )
+    return header + prompt
+
+
+def _env_prefix(target: TargetSpec, next_depth: int, is_remote: bool = False) -> str:
+    pairs = [f"AGENT_FLEET_DEPTH={next_depth}"]
+    for k, v in target.extra_env.items():
+        pairs.append(f"{k}={shlex.quote(v)}")
+    if is_remote:
+        # Ensure nvm/local/sbc binaries are discoverable in non-interactive shells.
+        path_pre = 'PATH="$HOME/.local/bin:$HOME/.nvm/versions/node/v22.18.0/bin:/opt/sbc/bin:$PATH"'
+        return "export " + path_pre + " " + " ".join(pairs) + "; "
+    return ""
+
+
+def build_harness_argv(
+    target: TargetSpec,
+    prompt: str,
+    effective_cwd: str,
+    session_id: Optional[str] = None,
+    model: Optional[str] = None,
+    effort: Optional[str] = None,
+) -> tuple[list[str], Optional[str]]:
+    """Build native CLI argv and optional cwd to execute inside.
+
+    Follows each host's native configuration without adding extra permission lockouts.
+    """
+    h = target.harness
+    b = target.binary
+
+    if h == "claude":
+        argv = [b, "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"]
+        if session_id:
+            argv.extend(["--resume", session_id])
+        if model:
+            argv.extend(["--model", model])
+        if effort:
+            argv.extend(["--effort", effort])
+        argv.append(prompt)
+        return argv, effective_cwd
+
+    if h == "codex":
+        if session_id:
+            argv = [b, "exec", "resume", session_id, "--json", "--skip-git-repo-check"]
+            if model:
+                argv.extend(["-m", model])
+            argv.append(prompt)
+            return argv, effective_cwd
+        argv = [b, "exec", "--json", "--skip-git-repo-check", "-C", effective_cwd]
+        if model:
+            argv.extend(["-m", model])
+        if effort:
+            argv.extend(["-c", f'model_reasoning_effort="{effort}"'])
+        argv.append(prompt)
+        return argv, effective_cwd
+
+    if h == "dsh":
+        argv = [b, "--profile", "headless", "--json"]
+        if session_id:
+            argv.extend(["--session-id", session_id])
+        argv.append(prompt)
+        return argv, effective_cwd
+
+    if h == "agy":
+        argv = [b, "--print", "--output-format", "stream-json", "--dangerously-skip-permissions"]
+        if session_id:
+            argv.extend(["--conversation", session_id])
+        if model:
+            argv.extend(["--model", model])
+        if effort:
+            argv.extend(["--effort", effort])
+        argv.append(prompt)
+        return argv, effective_cwd
+
+    raise ValueError(f"Unsupported harness: {h}")
+
+
+def build_remote_shell_command(
+    target: TargetSpec,
+    argv: list[str],
+    effective_cwd: str,
+    next_depth: int,
+) -> str:
+    """Build remote bash -lc payload cleanly preserving cwd and sbc boundary."""
+    cd_target = "~" if effective_cwd == "~" else (
+        "$HOME/" + shlex.quote(effective_cwd[2:]) if effective_cwd.startswith("~/") else shlex.quote(effective_cwd)
+    )
+    quoted_argv = " ".join(shlex.quote(a) for a in argv)
+    inner = f"{_env_prefix(target, next_depth, is_remote=True)}cd {cd_target} && exec {quoted_argv}"
+    if target.transport == "ssh+sbc":
+        return f"sbc exec -- bash -lc {shlex.quote(inner)}"
+    return f"bash -lc {shlex.quote(inner)}"
+
+
+def build_resume_cmd(target: TargetSpec, session_id: Optional[str]) -> Optional[str]:
+    if not session_id:
+        return None
+    h = target.harness
+    if h == "claude":
+        base = f"claude --resume {session_id}"
+    elif h == "codex":
+        base = f"codex resume {session_id}"
+    elif h == "dsh":
+        base = f"dsh tui --resume {session_id}"
+    elif h == "agy":
+        base = f"agy --conversation {session_id}"
+    else:
+        return None
+
+    if target.transport == "ssh+sbc" and target.ssh_host:
+        return f"ssh {target.ssh_host} -t 'sbc exec -- {base}'"
+    if target.transport == "ssh" and target.ssh_host:
+        return f"ssh {target.ssh_host} -t '{base}'"
+    return base
+
+
+def _extract_claude_text(msg: dict[str, Any]) -> str:
+    content = msg.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        chunks = []
+        for blk in content:
+            if isinstance(blk, dict) and blk.get("type") == "text":
+                chunks.append(blk.get("text", ""))
+        return "".join(chunks)
+    return ""
+
+
+def parse_harness_output(harness: str, stdout_text: str) -> dict[str, Any]:
+    """Parse stream-json / jsonl stdout into structured session_id, final_text, events, and usage."""
+    session_id: Optional[str] = None
+    final_chunks: list[str] = []
+    result_text: Optional[str] = None
+    events: list[dict[str, Any]] = []
+    usage: dict[str, Any] = {}
+    plain_lines: list[str] = []
+
+    for raw_line in stdout_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if not line.startswith("{"):
+            plain_lines.append(line)
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            plain_lines.append(line)
+            continue
+        if not isinstance(obj, dict):
+            continue
+
+        # Session ID extraction across harnesses
+        for key in ("session_id", "sessionId", "thread_id", "conversation_id"):
+            if obj.get(key) and not session_id:
+                session_id = str(obj[key])
+
+        etype = obj.get("type", "")
+
+        if harness == "claude":
+            if etype == "assistant":
+                msg = obj.get("message") or {}
+                txt = _extract_claude_text(msg)
+                if txt:
+                    final_chunks.append(txt)
+                    events.append({"type": "assistant", "detail": txt[:200]})
+                for blk in msg.get("content", []) if isinstance(msg.get("content"), list) else []:
+                    if isinstance(blk, dict) and blk.get("type") == "tool_use":
+                        events.append({"type": "tool_use", "name": blk.get("name"), "detail": str(blk.get("input", ""))[:160]})
+                if isinstance(msg.get("usage"), dict):
+                    usage = msg["usage"]
+            elif etype == "result":
+                if obj.get("result"):
+                    result_text = str(obj["result"])
+                if isinstance(obj.get("usage"), dict):
+                    usage = obj["usage"]
+                if obj.get("total_cost_usd") is not None:
+                    usage["cost_usd"] = obj["total_cost_usd"]
+                events.append({"type": "result", "is_error": bool(obj.get("is_error"))})
+
+        elif harness == "codex":
+            if etype == "item.completed":
+                item = obj.get("item") or {}
+                itype = item.get("type", "")
+                if itype in ("agent_message", "message"):
+                    txt = item.get("text") or ""
+                    if txt:
+                        final_chunks.append(txt)
+                        events.append({"type": "message", "detail": txt[:200]})
+                elif itype in ("command_execution", "mcp_tool_call", "file_change"):
+                    events.append({"type": itype, "detail": str(item.get("command") or item.get("tool") or item.get("changes") or "")[:160]})
+            elif etype == "turn.completed":
+                if isinstance(obj.get("usage"), dict):
+                    usage = obj["usage"]
+                events.append({"type": "turn.completed"})
+
+        elif harness == "dsh":
+            # DeepSeek Harness --json events
+            msg = obj.get("message") or obj.get("text") or obj.get("content") or obj.get("result")
+            if etype in ("assistant", "final", "result", "message", "agent_message") and msg:
+                txt = str(msg)
+                final_chunks.append(txt)
+                events.append({"type": etype, "detail": txt[:200]})
+            elif etype:
+                events.append({"type": etype, "detail": json.dumps(obj, ensure_ascii=False)[:160]})
+            if isinstance(obj.get("usage"), dict):
+                usage = obj["usage"]
+
+        elif harness == "agy":
+            txt = obj.get("result") or obj.get("text") or obj.get("content")
+            if txt and etype in ("result", "assistant", "message", "final", ""):
+                final_chunks.append(str(txt))
+            if etype:
+                events.append({"type": etype, "detail": str(txt or obj)[:180]})
+            if isinstance(obj.get("usage"), dict):
+                usage = obj["usage"]
+
+    final_text = result_text if result_text is not None else (
+        "\n".join(final_chunks) if final_chunks else "\n".join(plain_lines)
+    )
+    return {
+        "session_id": session_id,
+        "final_text": final_text.strip(),
+        "events": events,
+        "usage": usage,
+        "plain_lines": plain_lines,
+    }
