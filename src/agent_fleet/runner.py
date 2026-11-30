@@ -279,7 +279,7 @@ def fleet_run(
             proc = subprocess.Popen(["bash", "-lc", cmd_line], env=env_overrides, start_new_session=True)
         else:
             launcher = (
-                f"{' '.join(shlex.quote(a) for a in argv)} "
+                f"{' '.join(shlex.quote(a) for a in argv)} < /dev/null "
                 f"> {shlex.quote(str(stdout_path))} 2> {shlex.quote(str(stderr_path))}; "
                 f"echo $? > {shlex.quote(str(run_dir / 'exit_code'))}"
             )
@@ -315,7 +315,7 @@ def fleet_run(
             full_ssh = ssh_cmd(spec.ssh_host, remote_cmd)
 
         launcher = (
-            f"{' '.join(shlex.quote(a) for a in full_ssh)} "
+            f"{' '.join(shlex.quote(a) for a in full_ssh)} < /dev/null "
             f"> {shlex.quote(str(stdout_path))} 2> {shlex.quote(str(stderr_path))}; "
             f"echo $? > {shlex.quote(str(run_dir / 'exit_code'))}"
         )

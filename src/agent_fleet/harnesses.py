@@ -104,7 +104,7 @@ def build_remote_shell_command(
         "$HOME/" + shlex.quote(effective_cwd[2:]) if effective_cwd.startswith("~/") else shlex.quote(effective_cwd)
     )
     quoted_argv = " ".join(shlex.quote(a) for a in argv)
-    inner = f"{_env_prefix(target, next_depth, is_remote=True)}cd {cd_target} && exec {quoted_argv}"
+    inner = f"{_env_prefix(target, next_depth, is_remote=True)}cd {cd_target} && exec {quoted_argv} < /dev/null"
     if target.transport == "ssh+sbc":
         return f"sbc exec -- bash -lc {shlex.quote(inner)}"
     return f"bash -lc {shlex.quote(inner)}"

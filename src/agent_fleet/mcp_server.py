@@ -1,12 +1,16 @@
-"""FastMCP stdio server exposing agent-fleet tools."""
+"""MCP stdio server exposing agent-fleet tools (compatible with mcp 1.x FastMCP and 2.x MCPServer)."""
 from __future__ import annotations
 
 from typing import Optional
-from mcp.server.fastmcp import FastMCP
+
+try:
+    from mcp.server.mcpserver import MCPServer
+    mcp = MCPServer("agent-fleet")
+except ImportError:
+    from mcp.server.fastmcp import FastMCP
+    mcp = FastMCP("agent-fleet")
 
 from . import runner
-
-mcp = FastMCP("agent-fleet")
 
 
 @mcp.tool()
