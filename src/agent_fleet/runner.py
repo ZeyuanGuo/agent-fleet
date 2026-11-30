@@ -1,6 +1,7 @@
 """Core execution engine for agent-fleet MCP and CLI."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import json
 import os
@@ -93,8 +94,8 @@ def _pid_alive(pid: Optional[int]) -> bool:
 
 def _refresh_record(rec: RunRecord, targets: dict[str, TargetSpec]) -> RunRecord:
     run_dir = Path(rec.run_dir)
-    if rec.status == "running" and not _pid_alive(rec.pid):
-        rc_file = run_dir / "exit_code"
+    rc_file = run_dir / "exit_code"
+    if rec.status == "running" and (rc_file.is_file() or not _pid_alive(rec.pid)):
         if rc_file.is_file():
             try:
                 rec.exit_code = int(rc_file.read_text().strip())
@@ -184,13 +185,22 @@ def _probe_auth(target: TargetSpec) -> dict[str, Any]:
 def fleet_status(target: Optional[str] = None, include_usage: bool = True, config_path: Optional[str] = None) -> dict[str, Any]:
     _, targets, _ = load_registry(config_path)
     selected = [targets[target]] if target else list(targets.values())
+    probe_results: dict[str, dict[str, Any]] = {}
+    if len(selected) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(selected))) as pool:
+            futs = {t.name: pool.submit(_probe_auth, t) for t in selected}
+            for t in selected:
+                probe_results[t.name] = futs[t.name].result()
+    elif selected:
+        probe_results[selected[0].name] = _probe_auth(selected[0])
+
     probes = {}
     for t in selected:
         probes[t.name] = {
             "harness": t.harness,
             "transport": t.transport,
             "account_label": t.account_label,
-            **_probe_auth(t),
+            **probe_results[t.name],
         }
 
     usage_summary: dict[str, Any] = {}
@@ -345,6 +355,7 @@ def fleet_run(
     if wait_target > 0:
         deadline = time.time() + wait_target
         while time.time() < deadline:
+            proc.poll()
             rec = _refresh_record(rec, targets)
             if rec.status != "running":
                 break

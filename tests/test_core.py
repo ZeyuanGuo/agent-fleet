@@ -36,6 +36,22 @@ def test_registry_load_example(tmp_path):
     assert used == example
 
 
+def test_registry_coerces_numeric_ssh_host(tmp_path):
+    cfg = tmp_path / "registry.yaml"
+    cfg.write_text(
+        "max_recursion_depth: 2\n"
+        "targets:\n"
+        "  3090.host.codex:\n"
+        "    harness: codex\n"
+        "    transport: ssh\n"
+        "    ssh_host: 3090\n",
+        encoding="utf-8",
+    )
+    _, targets, _ = registry.load_registry(cfg)
+    assert targets["3090.host.codex"].ssh_host == "3090"
+    assert isinstance(targets["3090.host.codex"].ssh_host, str)
+
+
 def test_recursion_depth_guard(monkeypatch):
     monkeypatch.setenv("AGENT_FLEET_DEPTH", "0")
     assert guards.check_recursion_depth(2) == 1
@@ -137,3 +153,28 @@ def test_delta_output_cursor(tmp_path, monkeypatch):
     out2 = runner.fleet_output("run-test-1", view="delta", cursor=out1["next_cursor"])
     assert "PART2" in out2["delta_text"]
     assert out2["next_cursor"] == len((line1 + line2).encode("utf-8"))
+
+
+def test_refresh_record_completes_on_exit_code_even_with_zombie_pid(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_FLEET_STATE_DIR", str(tmp_path))
+    run_dir = runner.runs_root() / "run-zombie-1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "stdout.log").write_text("", encoding="utf-8")
+    (run_dir / "exit_code").write_text("0\n", encoding="utf-8")
+    rec = runner.RunRecord(
+        run_id="run-zombie-1",
+        target="local.codex",
+        harness="codex",
+        transport="local",
+        origin="agent_call",
+        caller="test",
+        title="t",
+        status="running",
+        started_at="2026-11-30T00:00:00Z",
+        pid=os.getpid(),
+        run_dir=str(run_dir),
+    )
+    runner._write_meta(run_dir, rec)
+    updated = runner._refresh_record(rec, {})
+    assert updated.status == "completed"
+    assert updated.exit_code == 0

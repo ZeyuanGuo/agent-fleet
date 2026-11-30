@@ -49,16 +49,20 @@ def load_registry(config_path: Optional[str | Path] = None) -> tuple[int, dict[s
             raise ValueError(f"Target '{name}': unsupported transport '{transport}'")
         if transport in {"ssh", "ssh+sbc"} and not cfg.get("ssh_host"):
             raise ValueError(f"Target '{name}': ssh_host is required for transport '{transport}'")
+        ssh_host = cfg.get("ssh_host")
+        required_egress = cfg.get("required_egress")
+        sandbox_user = cfg.get("sandbox_user")
+        sandbox_home_host = cfg.get("sandbox_home_host")
         targets[name] = TargetSpec(
             name=name,
             harness=harness,
             transport=transport,
             binary=binary,
-            ssh_host=cfg.get("ssh_host"),
+            ssh_host=str(ssh_host).strip() if ssh_host is not None else None,
             account_label=str(cfg.get("account_label", "default")),
-            required_egress=cfg.get("required_egress"),
-            sandbox_user=cfg.get("sandbox_user"),
-            sandbox_home_host=cfg.get("sandbox_home_host"),
+            required_egress=str(required_egress).strip() if required_egress is not None else None,
+            sandbox_user=str(sandbox_user).strip() if sandbox_user is not None else None,
+            sandbox_home_host=str(sandbox_home_host).strip() if sandbox_home_host is not None else None,
             default_cwd=str(cfg.get("default_cwd", "~")),
             extra_env={str(k): str(v) for k, v in (cfg.get("extra_env") or {}).items()},
             notes=str(cfg.get("notes", "")),
