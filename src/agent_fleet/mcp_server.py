@@ -15,7 +15,7 @@ from . import runner
 
 @mcp.tool()
 def fleet_list(machine: Optional[str] = None, harness: Optional[str] = None) -> dict:
-    """List configured local & remote AI harness endpoints, account labels, and egress constraints."""
+    """List endpoints, account labels, egress constraints, and the current agent's self_target and visited targets."""
     return runner.list_targets(machine=machine, harness=harness)
 
 

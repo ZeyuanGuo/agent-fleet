@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shlex
 from unittest import mock
 
 import pytest
@@ -58,6 +59,117 @@ def test_recursion_depth_guard(monkeypatch):
     monkeypatch.setenv("AGENT_FLEET_DEPTH", "2")
     with pytest.raises(RuntimeError, match="max_recursion_depth=2"):
         guards.check_recursion_depth(2)
+
+
+def test_self_delegation_refused(monkeypatch):
+    monkeypatch.setenv("AGENT_FLEET_SELF_TARGET", " A ")
+    monkeypatch.setenv("AGENT_FLEET_VISITED", "")
+    with pytest.raises(RuntimeError, match="Self-delegation.*handled locally"):
+        guards.check_no_self_or_cycle("A")
+
+
+def test_cross_agent_cycle_refused(monkeypatch):
+    monkeypatch.setenv("AGENT_FLEET_SELF_TARGET", "A")
+    monkeypatch.setenv("AGENT_FLEET_VISITED", "")
+    next_visited = guards.check_no_self_or_cycle("B")
+    assert next_visited == ["A"]
+
+    monkeypatch.setenv("AGENT_FLEET_SELF_TARGET", "B")
+    monkeypatch.setenv("AGENT_FLEET_VISITED", ",".join(next_visited))
+    with pytest.raises(RuntimeError, match="Cyclic cross-agent delegation"):
+        guards.check_no_self_or_cycle("A")
+
+
+@pytest.mark.parametrize(
+    "self_target, visited, expected",
+    [
+        (None, None, []),
+        ("  ", " , , ", []),
+        (" B ", " A, , C ,", ["A", "C", "B"]),
+        ("B", "A,B", ["A", "B"]),
+        (None, " A, , C ,", ["A", "C"]),
+    ],
+)
+def test_valid_delegation_history(monkeypatch, self_target, visited, expected):
+    monkeypatch.delenv("AGENT_FLEET_SELF_TARGET", raising=False)
+    monkeypatch.delenv("AGENT_FLEET_VISITED", raising=False)
+    if self_target is not None:
+        monkeypatch.setenv("AGENT_FLEET_SELF_TARGET", self_target)
+    if visited is not None:
+        monkeypatch.setenv("AGENT_FLEET_VISITED", visited)
+    assert guards.check_no_self_or_cycle("D") == expected
+
+
+@pytest.mark.parametrize("self_target, expected", [(" A ", "A"), (" ", None), (None, None)])
+def test_list_targets_identity(monkeypatch, self_target, expected):
+    monkeypatch.delenv("AGENT_FLEET_SELF_TARGET", raising=False)
+    if self_target is not None:
+        monkeypatch.setenv("AGENT_FLEET_SELF_TARGET", self_target)
+    monkeypatch.setenv("AGENT_FLEET_VISITED", " B, , C ,")
+    example = Path(__file__).resolve().parents[1] / "examples/registry.example.yaml"
+    result = runner.list_targets(config_path=str(example))
+    assert result["self_target"] == expected
+    assert result["visited"] == ["B", "C"]
+
+
+@pytest.mark.parametrize("transport", ["ssh", "ssh+sbc"])
+@pytest.mark.parametrize("visited", [None, [], ["A", "B with spaces"]])
+def test_remote_command_identity(transport, visited):
+    target = _sample_sbc_target()
+    target.transport = transport
+    command = harnesses.build_remote_shell_command(target, ["claude", "task"], "~", 2, next_visited=visited)
+    payload = shlex.split(command)[-1]
+    assignments = shlex.split(payload.split(";", 1)[0])
+    assert f"AGENT_FLEET_SELF_TARGET={target.name}" in assignments
+    if visited:
+        assert f"AGENT_FLEET_VISITED={','.join(visited)}" in assignments
+    else:
+        assert not any(item.startswith("AGENT_FLEET_VISITED=") for item in assignments)
+
+
+@pytest.mark.parametrize("transport", ["local", "ssh", "ssh+sbc"])
+def test_fleet_run_identity_propagation(tmp_path, monkeypatch, transport):
+    monkeypatch.setenv("AGENT_FLEET_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("AGENT_FLEET_DEPTH", "0")
+    monkeypatch.setenv("AGENT_FLEET_SELF_TARGET", "A")
+    monkeypatch.setenv("AGENT_FLEET_VISITED", "ancestor")
+    target = _sample_sbc_target()
+    target.transport = transport
+    monkeypatch.setattr(runner, "load_registry", lambda _: (3, {target.name: target}, None))
+    monkeypatch.setattr(runner, "_refresh_record", lambda rec, targets: rec)
+    with (
+        mock.patch.object(runner, "verify_sbc_status"),
+        mock.patch.object(runner.subprocess, "Popen") as popen,
+        mock.patch.object(runner, "build_remote_shell_command", wraps=harnesses.build_remote_shell_command) as build_remote,
+    ):
+        popen.return_value.pid = 12345
+        runner.fleet_run(target.name, "task", cwd=str(tmp_path))
+    if transport == "local":
+        env = popen.call_args.kwargs["env"]
+        assert env["AGENT_FLEET_SELF_TARGET"] == target.name
+        assert env["AGENT_FLEET_VISITED"] == "ancestor,A"
+    else:
+        assert build_remote.call_args.kwargs["next_visited"] == ["ancestor", "A"]
+
+
+@pytest.mark.parametrize(
+    "self_target, visited, message",
+    [("gpu1.sbc.claude", "", "Self-delegation"), ("B", "gpu1.sbc.claude", "Cyclic")],
+)
+def test_fleet_run_refuses_before_launch(monkeypatch, self_target, visited, message):
+    monkeypatch.setenv("AGENT_FLEET_DEPTH", "0")
+    monkeypatch.setenv("AGENT_FLEET_SELF_TARGET", self_target)
+    monkeypatch.setenv("AGENT_FLEET_VISITED", visited)
+    target = _sample_sbc_target()
+    monkeypatch.setattr(runner, "load_registry", lambda _: (3, {target.name: target}, None))
+    with (
+        mock.patch.object(runner, "verify_sbc_status") as verify,
+        mock.patch.object(runner.subprocess, "Popen") as popen,
+        pytest.raises(RuntimeError, match=message),
+    ):
+        runner.fleet_run(target.name, "task")
+    verify.assert_not_called()
+    popen.assert_not_called()
 
 
 def test_sbc_egress_fail_closed():

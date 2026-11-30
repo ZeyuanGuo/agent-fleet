@@ -28,6 +28,29 @@ def check_recursion_depth(max_depth: int) -> int:
     return cur + 1
 
 
+def get_self_target() -> Optional[str]:
+    """Return the current agent's target identity, if configured."""
+    return (os.environ.get("AGENT_FLEET_SELF_TARGET") or "").strip() or None
+
+
+def get_visited() -> list[str]:
+    """Return the non-empty target identities in the delegation history."""
+    return [item.strip() for item in os.environ.get("AGENT_FLEET_VISITED", "").split(",") if item.strip()]
+
+
+def check_no_self_or_cycle(target_name: str) -> list[str]:
+    """Reject self-delegation and cycles, then extend the delegation history."""
+    self_target = get_self_target()
+    visited = get_visited()
+    if self_target and target_name == self_target:
+        raise RuntimeError(
+            f"Self-delegation to {target_name!r} is refused; the task must be handled locally."
+        )
+    if target_name in visited:
+        raise RuntimeError(f"Cyclic cross-agent delegation to {target_name!r} is refused.")
+    return visited + ([self_target] if self_target and self_target not in visited else [])
+
+
 def ssh_cmd(host: str, remote_cmd: str) -> list[str]:
     return SSH_BASE + [host, remote_cmd]
 

@@ -20,10 +20,18 @@ def wrap_agent_prompt(prompt: str, caller: str, run_id: str, raw_prompt: bool = 
     return header + prompt
 
 
-def _env_prefix(target: TargetSpec, next_depth: int, is_remote: bool = False) -> str:
+def _env_prefix(
+    target: TargetSpec,
+    next_depth: int,
+    is_remote: bool = False,
+    next_visited: Optional[list[str]] = None,
+) -> str:
     pairs = [f"AGENT_FLEET_DEPTH={next_depth}"]
     for k, v in target.extra_env.items():
         pairs.append(f"{k}={shlex.quote(v)}")
+    pairs.append(f"AGENT_FLEET_SELF_TARGET={shlex.quote(target.name)}")
+    if next_visited:
+        pairs.append(f"AGENT_FLEET_VISITED={shlex.quote(','.join(next_visited))}")
     if is_remote:
         # Ensure nvm/local/sbc binaries are discoverable in non-interactive shells.
         path_pre = 'PATH="$HOME/.local/bin:$HOME/.nvm/versions/node/v22.18.0/bin:/opt/sbc/bin:$PATH"'
@@ -98,13 +106,15 @@ def build_remote_shell_command(
     argv: list[str],
     effective_cwd: str,
     next_depth: int,
+    next_visited: Optional[list[str]] = None,
 ) -> str:
     """Build remote bash -lc payload cleanly preserving cwd and sbc boundary."""
     cd_target = "~" if effective_cwd == "~" else (
         "$HOME/" + shlex.quote(effective_cwd[2:]) if effective_cwd.startswith("~/") else shlex.quote(effective_cwd)
     )
     quoted_argv = " ".join(shlex.quote(a) for a in argv)
-    inner = f"{_env_prefix(target, next_depth, is_remote=True)}cd {cd_target} && exec {quoted_argv} < /dev/null"
+    env_prefix = _env_prefix(target, next_depth, is_remote=True, next_visited=next_visited)
+    inner = f"{env_prefix}cd {cd_target} && exec {quoted_argv} < /dev/null"
     if target.transport == "ssh+sbc":
         return f"sbc exec -- bash -lc {shlex.quote(inner)}"
     return f"bash -lc {shlex.quote(inner)}"

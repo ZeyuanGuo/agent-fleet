@@ -16,7 +16,10 @@ from typing import Any, Optional
 
 from .guards import (
     SSH_BASE,
+    check_no_self_or_cycle,
     check_recursion_depth,
+    get_self_target,
+    get_visited,
     map_paths,
     resolve_transfer_remote_path,
     ssh_cmd,
@@ -142,6 +145,8 @@ def list_targets(machine: Optional[str] = None, harness: Optional[str] = None, c
     return {
         "config_path": str(cfg_path),
         "max_recursion_depth": max_depth,
+        "self_target": get_self_target(),
+        "visited": get_visited(),
         "count": len(items),
         "targets": items,
     }
@@ -250,6 +255,7 @@ def fleet_run(
         raise KeyError(f"Unknown target '{target}'. Available: {', '.join(targets.keys())}")
     spec = targets[target]
     next_depth = check_recursion_depth(max_depth)
+    next_visited = check_no_self_or_cycle(spec.name)
 
     # Infrastructure fail-closed guard for sandboxed targets
     if spec.transport == "ssh+sbc":
@@ -277,6 +283,8 @@ def fleet_run(
         env_overrides["AGENT_FLEET_DEPTH"] = str(next_depth)
         for k, v in spec.extra_env.items():
             env_overrides[k] = v
+        env_overrides["AGENT_FLEET_SELF_TARGET"] = spec.name
+        env_overrides["AGENT_FLEET_VISITED"] = ",".join(next_visited)
 
         if use_tmux and shutil.which("tmux"):
             tmux_name = f"af-{caller_name}-{run_id[-6:]}"
@@ -296,7 +304,7 @@ def fleet_run(
             proc = subprocess.Popen(["bash", "-lc", launcher], cwd=work_dir, env=env_overrides, start_new_session=True)
     else:
         assert spec.ssh_host
-        remote_cmd = build_remote_shell_command(spec, argv, eff_cwd, next_depth)
+        remote_cmd = build_remote_shell_command(spec, argv, eff_cwd, next_depth, next_visited=next_visited)
         if use_tmux:
             tmux_name = f"af-{caller_name}-{run_id[-6:]}"
             tmux_attach = f"ssh {spec.ssh_host} -t 'tmux attach -t {tmux_name}'"
