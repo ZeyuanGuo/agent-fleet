@@ -88,7 +88,7 @@ def build_harness_argv(
         return argv, effective_cwd
 
     if h == "agy":
-        argv = [b, "--print", "--output-format", "stream-json", "--dangerously-skip-permissions"]
+        argv = [b, "--print", "--output-format", "stream-json", "--dangerously-skip-permissions", "--disable-slash-commands"]
         if session_id:
             argv.extend(["--conversation", session_id])
         if model:
@@ -159,6 +159,7 @@ def parse_harness_output(harness: str, stdout_text: str) -> dict[str, Any]:
     """Parse stream-json / jsonl stdout into structured session_id, final_text, events, and usage."""
     session_id: Optional[str] = None
     final_chunks: list[str] = []
+    agy_deltas: list[str] = []
     result_text: Optional[str] = None
     events: list[dict[str, Any]] = []
     usage: dict[str, Any] = {}
@@ -183,6 +184,12 @@ def parse_harness_output(harness: str, stdout_text: str) -> dict[str, Any]:
         for key in ("session_id", "sessionId", "thread_id", "conversation_id"):
             if obj.get(key) and not session_id:
                 session_id = str(obj[key])
+        if not session_id:
+            for nested_key in ("result", "step_update"):
+                nested = obj.get(nested_key)
+                if isinstance(nested, dict) and nested.get("conversation_id"):
+                    session_id = str(nested["conversation_id"])
+                    break
 
         etype = obj.get("type", "")
 
@@ -236,17 +243,61 @@ def parse_harness_output(harness: str, stdout_text: str) -> dict[str, Any]:
                 usage = obj["usage"]
 
         elif harness == "agy":
-            txt = obj.get("result") or obj.get("text") or obj.get("content")
-            if txt and etype in ("result", "assistant", "message", "final", ""):
-                final_chunks.append(str(txt))
-            if etype:
-                events.append({"type": etype, "detail": str(txt or obj)[:180]})
-            if isinstance(obj.get("usage"), dict):
+            ev = obj.get("event") or etype
+            if ev == "init":
+                init_d = obj.get("init") if isinstance(obj.get("init"), dict) else {}
+                events.append({"type": "init", "detail": str(init_d.get("permission_mode", ""))})
+            elif ev == "step_update":
+                su = obj.get("step_update") if isinstance(obj.get("step_update"), dict) else {}
+                st = su.get("step_type", "")
+                state = su.get("state", "")
+                if st == "tool" and state == "DONE":
+                    tinfo = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else {}
+                    events.append({
+                        "type": "tool",
+                        "name": su.get("tool_name"),
+                        "detail": str(tinfo.get("parameters", ""))[:160],
+                    })
+                elif st == "agent_response" and su.get("text_delta"):
+                    agy_deltas.append(str(su["text_delta"]))
+            elif ev == "result":
+                res_raw = obj.get("result")
+                if isinstance(res_raw, dict):
+                    status_val = str(res_raw.get("status") or "")
+                    resp_txt = res_raw.get("response")
+                    err_txt = res_raw.get("error")
+                    if resp_txt:
+                        result_text = str(resp_txt)
+                    elif err_txt:
+                        result_text = f"[ERROR: {status_val}] {err_txt}"
+                    else:
+                        result_text = ""
+                    if isinstance(res_raw.get("usage"), dict):
+                        usage = res_raw["usage"]
+                    events.append({
+                        "type": "result",
+                        "status": status_val,
+                        "is_error": status_val not in ("SUCCESS", ""),
+                    })
+                elif isinstance(res_raw, str):
+                    result_text = res_raw
+                    events.append({"type": "result", "is_error": False})
+            elif ev in ("assistant", "message", "final"):
+                txt = obj.get("text") or obj.get("content")
+                if isinstance(txt, str) and txt:
+                    final_chunks.append(txt)
+                    events.append({"type": ev, "detail": txt[:180]})
+            if isinstance(obj.get("usage"), dict) and not usage:
                 usage = obj["usage"]
 
-    final_text = result_text if result_text is not None else (
-        "\n".join(final_chunks) if final_chunks else "\n".join(plain_lines)
-    )
+    if result_text is not None:
+        final_text = result_text
+    elif agy_deltas:
+        final_text = "".join(agy_deltas)
+    elif final_chunks:
+        final_text = "\n".join(final_chunks)
+    else:
+        final_text = "\n".join(plain_lines)
     return {
         "session_id": session_id,
         "final_text": final_text.strip(),

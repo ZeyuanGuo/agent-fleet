@@ -168,7 +168,16 @@ def _probe_auth(target: TargetSpec) -> dict[str, Any]:
         elif target.transport == "ssh":
             assert target.ssh_host
             cmd_str = "export PATH=$HOME/.local/bin:$HOME/.nvm/versions/node/v22.18.0/bin:$PATH; "
-            cmd_str += f"{shlex.quote(target.binary)} login status 2>&1 | tail -n1" if h == "codex" else f"which {shlex.quote(target.binary)}"
+            if h == "codex":
+                cmd_str += f"{shlex.quote(target.binary)} login status 2>&1 | tail -n1"
+            elif h == "agy":
+                cmd_str += (
+                    f"bin=$(command -v {shlex.quote(target.binary)} 2>/dev/null) && "
+                    f"([ -s \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ] "
+                    f"&& echo \"$bin (oauth-ok)\" || echo \"$bin (login-needed)\")"
+                )
+            else:
+                cmd_str += f"which {shlex.quote(target.binary)}"
             p = subprocess.run(ssh_cmd(target.ssh_host, f"bash -lc {shlex.quote(cmd_str)}"), capture_output=True, text=True, timeout=12)
             return {"reachable": p.returncode == 0, "auth": (p.stdout or p.stderr).strip()[:160]}
         elif target.transport == "ssh+sbc":
@@ -178,10 +187,17 @@ def _probe_auth(target: TargetSpec) -> dict[str, Any]:
                 probe = "claude auth status 2>&1 | grep -iE 'loggedIn|authMethod|email|orgName' | tr '\\n' ' '"
             elif h == "codex":
                 probe = "PATH=$HOME/.nvm/versions/node/v22.18.0/bin:$PATH codex login status 2>&1 | tail -n1"
+            elif h == "agy":
+                probe = (
+                    f"PATH=$HOME/.local/bin:$PATH; "
+                    f"bin=$(command -v {shlex.quote(target.binary)} 2>/dev/null) && "
+                    f"([ -s \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ] "
+                    f"&& echo \"$bin (oauth-ok)\" || echo \"$bin (login-needed)\")"
+                )
             else:
                 probe = f"which {shlex.quote(target.binary)}"
             p = subprocess.run(ssh_cmd(target.ssh_host, f"sbc exec -- bash -lc {shlex.quote(probe)}"), capture_output=True, text=True, timeout=15)
-            return {"reachable": True, "egress": eg, "auth": (p.stdout or p.stderr).strip()[:200]}
+            return {"reachable": p.returncode == 0, "egress": eg, "auth": (p.stdout or p.stderr).strip()[:200]}
     except Exception as exc:
         return {"reachable": False, "error": str(exc)}
     return {"reachable": False}
@@ -498,18 +514,25 @@ def _scan_human_sessions(limit: int = 10) -> list[dict[str, Any]]:
                 "modified_at": dt.datetime.fromtimestamp(p.stat().st_mtime, tz=dt.timezone.utc).isoformat(),
                 "path": str(p),
             })
-    # Local Antigravity conversations
-    agy_dir = Path.home() / ".gemini/antigravity/conversations"
-    if agy_dir.is_dir():
-        for p in sorted(agy_dir.glob("*.pb"), key=lambda x: x.stat().st_mtime, reverse=True)[:limit]:
-            items.append({
-                "origin": "human",
-                "harness": "agy",
-                "target": "mac.agy",
-                "native_session_id": p.stem,
-                "modified_at": dt.datetime.fromtimestamp(p.stat().st_mtime, tz=dt.timezone.utc).isoformat(),
-                "path": str(p),
-            })
+    # Local Antigravity CLI and desktop conversations
+    seen_agy: set[str] = set()
+    for agy_dir in (
+        Path.home() / ".gemini/antigravity-cli/conversations",
+        Path.home() / ".gemini/antigravity/conversations",
+    ):
+        if agy_dir.is_dir():
+            for p in sorted(agy_dir.glob("*.pb"), key=lambda x: x.stat().st_mtime, reverse=True)[:limit]:
+                if p.stem in seen_agy:
+                    continue
+                seen_agy.add(p.stem)
+                items.append({
+                    "origin": "human",
+                    "harness": "agy",
+                    "target": "mac.agy",
+                    "native_session_id": p.stem,
+                    "modified_at": dt.datetime.fromtimestamp(p.stat().st_mtime, tz=dt.timezone.utc).isoformat(),
+                    "path": str(p),
+                })
     items.sort(key=lambda x: x["modified_at"], reverse=True)
     return items[:limit]
 

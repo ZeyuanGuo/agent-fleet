@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import subprocess
+import sys
 from typing import Optional
 
 from .models import TargetSpec
@@ -29,8 +31,17 @@ def check_recursion_depth(max_depth: int) -> int:
 
 
 def get_self_target() -> Optional[str]:
-    """Return the current agent's target identity, if configured."""
-    return (os.environ.get("AGENT_FLEET_SELF_TARGET") or "").strip() or None
+    """Return the current agent's target identity, normalized for Linux host vs sbc container."""
+    raw = (os.environ.get("AGENT_FLEET_SELF_TARGET") or "").strip()
+    if not raw:
+        return None
+    if sys.platform.startswith("linux"):
+        in_docker = Path("/.dockerenv").exists()
+        if in_docker and ".host." in raw:
+            raw = raw.replace(".host.", ".sbc.", 1)
+        elif not in_docker and ".sbc." in raw:
+            raw = raw.replace(".sbc.", ".host.", 1)
+    return raw
 
 
 def get_visited() -> list[str]:
