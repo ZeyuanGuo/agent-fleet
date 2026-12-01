@@ -290,3 +290,16 @@ def test_refresh_record_completes_on_exit_code_even_with_zombie_pid(tmp_path, mo
     updated = runner._refresh_record(rec, {})
     assert updated.status == "completed"
     assert updated.exit_code == 0
+
+
+def test_local_os_mismatch_reports_cleanly(monkeypatch):
+    spec = TargetSpec(
+        name="mac.codex",
+        harness="codex",
+        transport="local",
+        binary="/Users/gzy/.local/bin/codex",
+    )
+    monkeypatch.setattr(runner.sys, "platform", "linux")
+    probe = runner._probe_auth(spec)
+    assert probe["reachable"] is False
+    assert "macOS-local" in probe["auth"]

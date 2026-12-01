@@ -10,6 +10,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from typing import Any, Optional
@@ -152,10 +153,25 @@ def list_targets(machine: Optional[str] = None, harness: Optional[str] = None, c
     }
 
 
+def _local_os_mismatch(target: TargetSpec) -> Optional[str]:
+    if target.transport != "local":
+        return None
+    if sys.platform != "darwin" and (
+        target.name.startswith("mac.") or target.binary.startswith(("/Users/", "/Applications/"))
+    ):
+        return "macOS-local endpoint (only directly callable when running on Mac)"
+    if sys.platform == "darwin" and target.binary.startswith("/home/"):
+        return "Linux-local endpoint (only directly callable on that Linux host)"
+    return None
+
+
 def _probe_auth(target: TargetSpec) -> dict[str, Any]:
     h = target.harness
     try:
         if target.transport == "local":
+            mismatch = _local_os_mismatch(target)
+            if mismatch:
+                return {"reachable": False, "auth": mismatch}
             if h == "codex":
                 p = subprocess.run([target.binary, "login", "status"], capture_output=True, text=True, timeout=8)
                 return {"reachable": True, "auth": (p.stdout or p.stderr).strip().splitlines()[-1]}
@@ -270,6 +286,9 @@ def fleet_run(
     if target not in targets:
         raise KeyError(f"Unknown target '{target}'. Available: {', '.join(targets.keys())}")
     spec = targets[target]
+    mismatch = _local_os_mismatch(spec)
+    if mismatch:
+        raise RuntimeError(f"Target '{target}' is not reachable from this host: {mismatch}")
     next_depth = check_recursion_depth(max_depth)
     next_visited = check_no_self_or_cycle(spec.name)
 
