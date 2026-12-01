@@ -183,15 +183,18 @@ def _probe_auth(target: TargetSpec) -> dict[str, Any]:
                 return {"reachable": exists, "auth": "local-app" if exists else "binary-missing"}
         elif target.transport == "ssh":
             assert target.ssh_host
-            cmd_str = "export PATH=$HOME/.local/bin:$HOME/.nvm/versions/node/v22.18.0/bin:$PATH; "
+            cmd_str = "export PATH=$HOME/.local/bin:/opt/homebrew/bin:$HOME/.nvm/versions/node/v22.18.0/bin:$PATH; "
             if h == "codex":
                 cmd_str += f"{shlex.quote(target.binary)} login status 2>&1 | tail -n1"
             elif h == "agy":
                 cmd_str += (
                     f"bin=$(command -v {shlex.quote(target.binary)} 2>/dev/null) && "
                     f"([ -s \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ] "
-                    f"&& echo \"$bin (oauth-ok)\" || echo \"$bin (login-needed)\")"
+                    f"&& echo \"$bin (oauth-ok)\" || "
+                    f"([ \"$(uname -s)\" = \"Darwin\" ] && echo \"$bin (macos-keychain)\" || echo \"$bin (login-needed)\"))"
                 )
+            elif h == "dsh":
+                cmd_str += f"[ -x {shlex.quote(target.binary)} ] && echo \"local-profile\" || which {shlex.quote(target.binary)}"
             else:
                 cmd_str += f"which {shlex.quote(target.binary)}"
             p = subprocess.run(ssh_cmd(target.ssh_host, f"bash -lc {shlex.quote(cmd_str)}"), capture_output=True, text=True, timeout=12)

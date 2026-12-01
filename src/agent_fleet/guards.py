@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 from typing import Optional
@@ -35,6 +36,13 @@ def get_self_target() -> Optional[str]:
     raw = (os.environ.get("AGENT_FLEET_SELF_TARGET") or "").strip()
     if not raw:
         return None
+    if raw.startswith("auto."):
+        suffix = raw.split(".", 1)[1]
+        if sys.platform == "darwin":
+            return f"mac.{suffix}"
+        host = socket.gethostname().split(".")[0]
+        env_part = "sbc" if Path("/.dockerenv").exists() else "host"
+        return f"{host}.{env_part}.{suffix}"
     if sys.platform.startswith("linux"):
         in_docker = Path("/.dockerenv").exists()
         if in_docker and ".host." in raw:

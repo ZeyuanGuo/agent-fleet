@@ -33,8 +33,8 @@ def _env_prefix(
     if next_visited:
         pairs.append(f"AGENT_FLEET_VISITED={shlex.quote(','.join(next_visited))}")
     if is_remote:
-        # Ensure nvm/local/sbc binaries are discoverable in non-interactive shells.
-        path_pre = 'PATH="$HOME/.local/bin:$HOME/.nvm/versions/node/v22.18.0/bin:/opt/sbc/bin:$PATH"'
+        # Ensure nvm/local/homebrew/sbc binaries are discoverable in non-interactive shells.
+        path_pre = 'PATH="$HOME/.local/bin:/opt/homebrew/bin:$HOME/.nvm/versions/node/v22.18.0/bin:/opt/sbc/bin:$PATH"'
         return "export " + path_pre + " " + " ".join(pairs) + "; "
     return ""
 

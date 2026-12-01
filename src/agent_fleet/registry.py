@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import sys
 from typing import Optional
 import yaml
 
@@ -43,13 +44,22 @@ def load_registry(config_path: Optional[str | Path] = None) -> tuple[int, dict[s
         harness = str(cfg.get("harness", "")).strip()
         transport = str(cfg.get("transport", "")).strip()
         binary = str(cfg.get("binary", harness)).strip()
+        ssh_host = cfg.get("ssh_host")
+        local_os = str(cfg.get("local_os", "")).strip().lower()
+        remote_ssh_host = str(cfg.get("remote_ssh_host", "")).strip()
+        if transport == "local" and local_os and remote_ssh_host:
+            is_local = (local_os == "darwin" and sys.platform == "darwin") or (
+                local_os == "linux" and sys.platform.startswith("linux")
+            )
+            if not is_local:
+                transport = "ssh"
+                ssh_host = remote_ssh_host
         if harness not in VALID_HARNESSES:
             raise ValueError(f"Target '{name}': unsupported harness '{harness}'")
         if transport not in VALID_TRANSPORTS:
             raise ValueError(f"Target '{name}': unsupported transport '{transport}'")
-        if transport in {"ssh", "ssh+sbc"} and not cfg.get("ssh_host"):
+        if transport in {"ssh", "ssh+sbc"} and not ssh_host:
             raise ValueError(f"Target '{name}': ssh_host is required for transport '{transport}'")
-        ssh_host = cfg.get("ssh_host")
         required_egress = cfg.get("required_egress")
         sandbox_user = cfg.get("sandbox_user")
         sandbox_home_host = cfg.get("sandbox_home_host")
