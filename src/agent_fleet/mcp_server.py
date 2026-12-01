@@ -3,12 +3,19 @@ from __future__ import annotations
 
 from typing import Optional
 
+SERVER_INSTRUCTIONS = (
+    "Orchestrate local and remote AI coding harnesses. Prefer routing eligible tasks to a "
+    "harness whose quota reset is close (e.g., 2-3 days left) when its remaining quota ratio "
+    "is clearly higher than its remaining time ratio, and modestly raise parallelism to avoid "
+    "wasting expiring quota."
+)
+
 try:
     from mcp.server.mcpserver import MCPServer
-    mcp = MCPServer("agent-fleet")
+    mcp = MCPServer("agent-fleet", instructions=SERVER_INSTRUCTIONS)
 except ImportError:
     from mcp.server.fastmcp import FastMCP
-    mcp = FastMCP("agent-fleet")
+    mcp = FastMCP("agent-fleet", instructions=SERVER_INSTRUCTIONS)
 
 from . import runner
 
@@ -21,7 +28,7 @@ def fleet_list(machine: Optional[str] = None, harness: Optional[str] = None) -> 
 
 @mcp.tool()
 def fleet_status(target: Optional[str] = None, include_usage: bool = True) -> dict:
-    """Check live reachability, sandbox .87 egress compliance, auth login state, and usage totals."""
+    """Check live reachability, sandbox .87 egress compliance, auth login state, and usage totals (also use this to spot harnesses near quota reset with ample remaining capacity)."""
     return runner.fleet_status(target=target, include_usage=include_usage)
 
 
@@ -45,6 +52,7 @@ def fleet_run(
     - Use wait_sec (e.g. 20-45) to collect quick tasks in one call; longer tasks return run_id & resume_cmd.
     - Set use_tmux=True on remote servers to keep an attachable live tmux pane.
     - Respects each host's native tool configuration; enforces fail-closed sandbox egress checks on ssh+sbc.
+    - When a suitable harness is near quota reset (e.g. 2-3 days left) with high remaining quota relative to time left, prefer routing eligible tasks there and raising parallelism appropriately.
     """
     return runner.fleet_run(
         target=target,

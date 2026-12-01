@@ -80,3 +80,4 @@ agent-fleet output <run_id> --view final
 3. **Fail-closed sandbox guard**: `ssh+sbc` targets with `required_egress` refuse execution if `sbc status` reports `running=false`, `exit_verified=false`, or an unexpected exit IP.
 4. **Anti-recursion**: `AGENT_FLEET_DEPTH` enforces `max_recursion_depth` (default `2`) across delegated calls.
 5. **Human-visible sessions**: Every delegated run persists natively in the target tool's session store and returns a copy-pasteable `resume_cmd` (plus optional `tmux_attach_cmd`).
+6. **Quota-aware routing**: When a harness is close to its quota reset (e.g., 2–3 days left) and its remaining quota ratio is clearly above its remaining time ratio, prefer routing eligible tasks there and modestly raising parallelism to avoid wasting expiring quota.
