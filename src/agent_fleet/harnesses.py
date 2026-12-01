@@ -88,14 +88,14 @@ def build_harness_argv(
         return argv, effective_cwd
 
     if h == "agy":
-        argv = [b, "--print", "--output-format", "stream-json", "--dangerously-skip-permissions", "--disable-slash-commands"]
+        argv = [b, "--output-format", "stream-json", "--dangerously-skip-permissions", "--disable-slash-commands"]
         if session_id:
             argv.extend(["--conversation", session_id])
         if model:
             argv.extend(["--model", model])
         if effort:
             argv.extend(["--effort", effort])
-        argv.append(prompt)
+        argv.extend(["--print", prompt])
         return argv, effective_cwd
 
     raise ValueError(f"Unsupported harness: {h}")
