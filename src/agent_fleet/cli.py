@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from . import runner
+from . import resources, runner
 
 
 def _print(data: dict) -> None:
@@ -61,6 +61,18 @@ def main(argv: list[str] | None = None) -> int:
     p_tr.add_argument("local_path")
     p_tr.add_argument("remote_path")
 
+    p_gpu = sub.add_parser("gpu", help="Query cluster GPU availability, recommendations, and history")
+    p_gpu.add_argument("action", nargs="?", default="summary", choices=["summary", "recommend", "history"])
+    p_gpu.add_argument("--detail", default="compact", choices=["compact", "full"])
+    p_gpu.add_argument("--host")
+    p_gpu.add_argument("--group")
+    p_gpu.add_argument("--min-vram-gb", type=float)
+    p_gpu.add_argument("--count", type=int)
+    p_gpu.add_argument("--prefer-group")
+    p_gpu.add_argument("--same-host", action=argparse.BooleanOptionalAction, default=None)
+    p_gpu.add_argument("--exclude-faulty", action=argparse.BooleanOptionalAction, default=None)
+    p_gpu.add_argument("--hours", type=int)
+
     args = parser.parse_args(argv)
     if args.cmd == "list":
         _print(runner.list_targets(machine=args.machine, harness=args.harness, config_path=args.config))
@@ -87,6 +99,20 @@ def main(argv: list[str] | None = None) -> int:
         _print(runner.fleet_stop(args.run_id, config_path=args.config))
     elif args.cmd == "transfer":
         _print(runner.fleet_transfer(args.target, args.direction, args.local_path, args.remote_path, config_path=args.config))
+    elif args.cmd == "gpu":
+        _print(resources.fleet_gpu(
+            action=args.action,
+            detail=args.detail,
+            host=args.host,
+            group=args.group,
+            min_vram_gb=args.min_vram_gb,
+            count=args.count,
+            prefer_group=args.prefer_group,
+            same_host=args.same_host,
+            exclude_faulty=args.exclude_faulty,
+            hours=args.hours,
+            config_path=args.config,
+        ))
     return 0
 
 

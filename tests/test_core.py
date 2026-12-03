@@ -303,3 +303,95 @@ def test_local_os_mismatch_reports_cleanly(monkeypatch):
     probe = runner._probe_auth(spec)
     assert probe["reachable"] is False
     assert "macOS-local" in probe["auth"]
+
+
+def test_fleet_gpu_unconfigured_and_invalid_action(tmp_path):
+    from agent_fleet import resources
+
+    cfg = tmp_path / "registry.yaml"
+    cfg.write_text("max_recursion_depth: 2\ntargets: {}\n", encoding="utf-8")
+    res = resources.fleet_gpu(action="summary", config_path=cfg)
+    assert res["ok"] is False
+    assert "not configured" in res["error"]
+
+    bad = resources.fleet_gpu(action="bogus", config_path=cfg)
+    assert bad["ok"] is False
+    assert "Unsupported action" in bad["error"]
+
+
+def test_fleet_gpu_http_primary_and_ssh_fallback(tmp_path, monkeypatch):
+    from agent_fleet import resources
+
+    cfg = tmp_path / "registry.yaml"
+    cfg.write_text(
+        "resources_api:\n"
+        "  base_url: https://example.invalid/api/v1/agent\n"
+        "  fallback_ssh_host: monitor-host\n"
+        "  fallback_local_url: http://127.0.0.1:11485/api/v1/agent\n"
+        "  timeout_sec: 4\n"
+        "targets: {}\n",
+        encoding="utf-8",
+    )
+
+    seen_req = {}
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def read(self):
+            return json.dumps(self._payload).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def _fake_urlopen(req, timeout=None):
+        seen_req["url"] = req.full_url
+        seen_req["ua"] = req.get_header("User-agent")
+        seen_req["timeout"] = timeout
+        return _FakeResp({"data_fresh": True, "candidates": [{"host": "gpu1"}]})
+
+    monkeypatch.setattr(resources.urllib.request, "urlopen", _fake_urlopen)
+    out = resources.fleet_gpu(
+        action="recommend",
+        min_vram_gb=24,
+        count=1,
+        prefer_group="campus,rented_48g",
+        same_host=True,
+        exclude_faulty=True,
+        config_path=cfg,
+    )
+    assert out["ok"] is True
+    assert out["source"] == "http"
+    assert out["data"]["candidates"][0]["host"] == "gpu1"
+    assert seen_req["ua"] == "agent-fleet/1.0"
+    assert "min_vram_gb=24" in seen_req["url"]
+    assert "same_host=true" in seen_req["url"]
+    assert "prefer_group=campus%2Crented_48g" in seen_req["url"]
+
+    def _fail_urlopen(req, timeout=None):
+        raise OSError("403 blocked")
+
+    monkeypatch.setattr(resources.urllib.request, "urlopen", _fail_urlopen)
+
+    class _FakeProc:
+        returncode = 0
+        stdout = json.dumps({"data_fresh": True, "groups": []})
+        stderr = ""
+
+    seen_cmd = {}
+
+    def _fake_run(cmd, **kwargs):
+        seen_cmd["cmd"] = cmd
+        return _FakeProc()
+
+    monkeypatch.setattr(resources.subprocess, "run", _fake_run)
+    fb = resources.fleet_gpu(action="summary", detail="compact", config_path=cfg)
+    assert fb["ok"] is True
+    assert fb["source"] == "ssh_fallback"
+    assert "http_error" in fb
+    assert "monitor-host" in seen_cmd["cmd"]
+    assert "http://127.0.0.1:11485/api/v1/agent/summary?detail=compact" in seen_cmd["cmd"][-1]

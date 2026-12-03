@@ -17,7 +17,7 @@ except ImportError:
     from mcp.server.fastmcp import FastMCP
     mcp = FastMCP("agent-fleet", instructions=SERVER_INSTRUCTIONS)
 
-from . import runner
+from . import resources, runner
 
 
 @mcp.tool()
@@ -128,6 +128,40 @@ def fleet_transfer(
         direction=direction,
         local_path=local_path,
         remote_path=remote_path,
+    )
+
+
+@mcp.tool()
+def fleet_gpu(
+    action: str = "summary",
+    detail: str = "compact",
+    host: Optional[str] = None,
+    group: Optional[str] = None,
+    min_vram_gb: Optional[float] = None,
+    count: Optional[int] = None,
+    prefer_group: Optional[str] = None,
+    same_host: Optional[bool] = None,
+    exclude_faulty: Optional[bool] = None,
+    hours: Optional[int] = None,
+) -> dict:
+    """Query live cluster GPU availability, placement recommendations, and usage history via the configured resources_api.
+
+    Actions:
+      - 'summary': group & per-host GPU rollup (detail='compact' by default, or 'full' for per-GPU rows; filter with host/group)
+      - 'recommend': ranked candidate GPUs (min_vram_gb, count, prefer_group, same_host, exclude_faulty)
+      - 'history': recent usage breakdown by user (hours, host, group)
+    """
+    return resources.fleet_gpu(
+        action=action,
+        detail=detail,
+        host=host,
+        group=group,
+        min_vram_gb=min_vram_gb,
+        count=count,
+        prefer_group=prefer_group,
+        same_host=same_host,
+        exclude_faulty=exclude_faulty,
+        hours=hours,
     )
 
 
